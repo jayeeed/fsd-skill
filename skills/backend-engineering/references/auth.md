@@ -14,6 +14,7 @@ Extra packages: `email-validator`, `pyotp`, `cryptography`, `authlib`, `itsdange
 | Immediate logout | `users.token_version` is in every access token. Increase it on password reset, deactivation, or "log out everywhere". |
 | Locking | Every session change locks the user row first. This prevents races between refresh, logout, and reset. |
 | Email links | Put the token in the URL fragment (`/reset#token=...`). Fragments are not sent to servers, logs, or `Referer`. The page sends it in a `POST` body. |
+| Link target | Build links from the first entry of `settings.ALLOWED_ORIGINS`, never from the `Host` header of the request. Otherwise an attacker can make the email point to their own site. |
 | 2FA | TOTP secrets are encrypted, codes cannot be replayed, and recovery codes are single-use. Offer passkeys (WebAuthn) for admin accounts. |
 | OAuth | Authorization Code flow with PKCE, `state`, and `nonce`. Accounts are matched by provider and `sub`, never by email alone. |
 
@@ -74,7 +75,39 @@ class OAuthIdentity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 ```
 
-Import this module in `alembic/env.py`, so autogenerate sees the tables. Delete expired rows with a daily Celery task.
+`alembic/env.py` imports this module, so autogenerate sees the tables. The Celery schedule (Recipe 5) deletes old rows every day.
+
+File: `app/services/maintenance.py`
+
+```python
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import delete
+
+from app.core.database import TaskSessionLocal
+from app.models.auth import OneTimeToken, RefreshToken
+from app.models.entities import User
+from app.services.tasks import celery_app
+
+
+async def _delete_expired_rows() -> None:
+    now = datetime.now(UTC)
+    async with TaskSessionLocal() as db:
+        await db.execute(delete(RefreshToken).where(RefreshToken.expires_at < now))
+        await db.execute(delete(OneTimeToken).where(OneTimeToken.expires_at < now))
+        # Accounts that were never verified keep an email address reserved
+        unverified = (User.email_verified_at.is_(None), User.created_at < now - timedelta(days=7))
+        await db.execute(delete(User).where(*unverified))
+        await db.commit()
+
+
+@celery_app.task(name="delete_expired_rows", ignore_result=True)
+def delete_expired_rows() -> None:
+    asyncio.run(_delete_expired_rows())
+```
+
+Before you add this task to an existing project, set `email_verified_at` for all current users in the migration that creates the column. Accounts from `app/seed.py` need it too. Otherwise the task deletes them and all their data.
 
 ## 2. Schemas
 
@@ -303,7 +336,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.auth import CurrentUserId
 from app.core.config import settings
 from app.core.database import DbSession
-from app.core.limiter import enforce_rate_limit
+from app.core.limiter import client_network, enforce_rate_limit
 from app.core.security import hash_password, needs_rehash, verify_password
 from app.models.auth import OneTimeToken
 from app.models.entities import User
@@ -327,8 +360,7 @@ router = APIRouter(prefix="/v1/auth", tags=["Auth"])
 
 
 async def limit(request: Request, name: str, email: str | None = None) -> None:
-    ip = request.client.host if request.client else "unknown"
-    await enforce_rate_limit(f"{name}-ip", ip, 20, 60)
+    await enforce_rate_limit(f"{name}-ip", client_network(request), 20, 60)
     if email:
         await enforce_rate_limit(f"{name}-email", sessions.hash_token(email), 10, 900)
 
@@ -373,8 +405,10 @@ async def login(payload: LoginRequest, request: Request, response: Response, db:
     if user.totp_enabled:
         if not payload.code:
             raise sessions.unauthorized("code_required")
-        recovery = sessions.use_one_time_token(db, payload.code, "recovery", user.id)
-        if not sessions.check_totp(user, payload.code) and not await recovery:
+        valid_code = sessions.check_totp(user, payload.code) or await sessions.use_one_time_token(
+            db, payload.code, "recovery", user.id
+        )
+        if not valid_code:
             audit.warning("login_2fa_failed user_id=%s", user.id)
             raise sessions.unauthorized("Invalid code.")
     if needs_rehash(user.password_hash or ""):
@@ -465,6 +499,9 @@ async def enable_2fa(
 ```
 
 - `BackgroundTasks` runs the synchronous `send_email.delay` in a thread after the response. The response time therefore does not reveal whether an email was sent, and a slow broker does not block the event loop.
+- If the verification email is lost, the user requests a password reset. It also verifies the address, so no separate "send again" endpoint is needed.
+- Someone can sign up with another person's address. The verification email must say: "If you did not create this account, do not click." The `account-exists` email contains a link to the password reset, which removes the password that the other person chose.
+- A password change needs the current password. Then do the same as `confirm_reset`: new hash, `token_version += 1`, and `revoke_sessions`.
 - Turning 2FA off needs the password **and** a valid code. Delete the unused recovery codes at the same time.
 - Email the user after a password, email, or 2FA change.
 
@@ -474,7 +511,13 @@ File: `app/services/notifications.py`
 from app.services.tasks import celery_app
 
 
-@celery_app.task(name="send_email", max_retries=5)
+@celery_app.task(
+    name="send_email",
+    autoretry_for=(ConnectionError, TimeoutError),
+    retry_backoff=True,
+    max_retries=5,
+    ignore_result=True,
+)
 def send_email(to: str, template: str, token: str | None) -> None:
     """Connect your email provider here. Never log `token`."""
     raise NotImplementedError
@@ -565,7 +608,6 @@ app.add_middleware(
 ```
 
 - If the account has 2FA enabled and your policy requires it for OAuth too, ask for the code before calling `start_session`.
-- Unverified accounts keep an email address reserved. Delete accounts that stay unverified for 7 days.
 
 ## 6. Required Tests
 

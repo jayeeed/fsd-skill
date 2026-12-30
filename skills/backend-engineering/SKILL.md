@@ -13,7 +13,7 @@ description: "Use when building, changing, or reviewing a Python backend: FastAP
 | :--- | :--- |
 | `references/auth.md` | Working on signup, login, refresh, logout, password reset, email verification, 2FA, or OAuth |
 | `references/uploads-websockets.md` | Accepting files or adding a WebSocket endpoint |
-| `references/quality-observability.md` | Setting up linting, type checks, tracing, or audit logs |
+| `references/quality-observability.md` | Setting up tests, linting, type checks, tracing, or audit logs |
 
 ---
 
@@ -64,15 +64,15 @@ The backend environment is standardized on modern, high-performance, async-nativ
 | **Runtime** | Python 3.14 (`python:3.14-alpine`, patched) | Base execution runtime with optimized memory management |
 | **Web Framework** | FastAPI + Uvicorn | ASGI framework supporting high-concurrency async endpoints |
 | **Validation & Settings** | Pydantic V2 + `pydantic-settings` | Strict request/response modeling and environment configuration |
-| **ORM & Database** | SQLAlchemy 2.0 (Async) + `asyncpg` | Declarative `Mapped[T]` models, non-blocking connection pool |
+| **ORM & Database** | SQLAlchemy 2.x (Async) + `asyncpg` | Declarative `Mapped[T]` models, non-blocking connection pool |
 | **Migrations** | Alembic | Version-controlled, programmatic database schema migrations |
 | **Task Queue & Cache** | Celery + Valkey (Redis protocol) | Asynchronous background execution and distributed caching |
 | **Security & Auth** | PyJWT + Argon2id (`argon2-cffi`) | Signed JWT tokens and memory-hard password hashing |
-| **HTTP Client** | HTTPX (Async) | Non-blocking external API requests with connection pooling |
+| **HTTP Client** | HTTPX2 (`httpx2`, async) | Non-blocking external API requests with connection pooling. The old `httpx` package is deprecated by Starlette and Authlib |
 | **Observability** | Prometheus + OpenTelemetry | Time-series metrics collection and distributed tracing |
 | **Documentation** | OpenAPI / Swagger / Scalar | Automated API schema generation mounted at `/docs` |
 | **Code Quality** | Ruff + mypy (strict) + `pip-audit` | Linting, security rules, type checks, and CVE checks |
-| **Testing** | Pytest + `pytest-asyncio` + TestClient | Async unit, integration, and security regression testing |
+| **Testing** | Pytest + `pytest-asyncio` + `httpx2.ASGITransport` | Async unit, integration, and security regression testing |
 
 ### Version Policy: Long-Term Support & No Known CVEs
 
@@ -106,7 +106,7 @@ backend/
 ├── requirements.txt             # Locked Python dependencies with hashes
 ├── alembic.ini                  # Alembic database migration configuration
 ├── alembic/
-│   ├── env.py                   # Async migration engine using SQLAlchemy Base metadata
+│   ├── env.py                   # Async migration engine using SQLAlchemy Base metadata (Recipe 2)
 │   ├── script.py.mako           # Migration template
 │   └── versions/                # Sequentially numbered migrations (0001_..., 0002_...)
 └── app/
@@ -147,6 +147,7 @@ backend/
     ├── services/                # Specialized domain services & background daemons
     │   ├── __init__.py
     │   ├── tasks.py             # Celery application & asynchronous worker tasks
+    │   ├── maintenance.py       # Daily deletion of expired rows
     │   ├── external_api.py      # Upstream API integrations
     │   ├── safe_http.py         # SSRF-safe client for user-supplied URLs
     │   ├── sessions.py          # Refresh tokens, one-time tokens, TOTP
@@ -230,8 +231,8 @@ Every production backend service must strictly adhere to these eleven core stand
   - There is exactly one `.env`, in the project root. Never create `backend/.env`, `.env.local`, or `.env.prod`.
   - `app/core/config.py` loads them from the container environment into typed Pydantic `Settings`.
   - **A new setting changes three places in the same commit**: `Settings`, `.env`, and `.env.example`. The Compose files stay as they are. This also applies to the settings in the `references/` files.
-  - **Every value has one place.** Do not add a setting for a value that is already in a Dockerfile, such as the port `8000`. Remove settings that no code reads.
-  - A variable that `Settings` needs and `.env` does not have is added, not given a default in code. Generate passwords and keys with `openssl rand -hex 32`. For a key from another company write `change-me` and tell the user its name.
+  - **Every value has one place.** Do not add a setting for a value that is already in a Dockerfile, such as the port `8000`. Remove settings that no code reads. `API_INTERNAL_URL` is read by the frontend `dev` script, so it stays in `.env` but is not in `Settings`.
+  - A variable that `Settings` needs and `.env` does not have is added, not given a default in code. Generate passwords and keys with `openssl rand -hex 32`, except `FIELD_ENCRYPTION_KEYS`: a Fernet key has another format, and a hex value stops the application at startup. Create it with `openssl rand -base64 32 | tr '+/' '-_'`. For a key from another company write `change-me` and tell the user its name.
   - Everywhere else across services, APIs, and background tasks: import `settings` directly (`from app.core.config import settings`). Zero occurrences of `os.getenv` or `os.environ` exist in domain logic or API routes.
 - Type every secret as `SecretStr` and call `.get_secret_value()` only where it is consumed, so secrets never appear in logs, reprs, or tracebacks.
 - `.env` files are never committed and never copied into an image. They are injected at runtime. Use different secrets per environment and rotate any secret that leaks.
@@ -247,7 +248,7 @@ Every production backend service must strictly adhere to these eleven core stand
       result = requests.post("https://external-api.com", json=payload.dict()) # BLOCKS!
       return result
 
-  # ✅ CORRECT: Use non-blocking async clients (httpx.AsyncClient)
+  # ✅ CORRECT: Use non-blocking async clients (httpx2.AsyncClient)
   @router.post("/process-data")
   # request.app.state.http is one shared client created in the lifespan (Recipe 12), so connections are pooled
   async def process_data(payload: DataPayload, request: Request):
@@ -324,6 +325,8 @@ Every production backend service must strictly adhere to these eleven core stand
 - The application connects as the role `app`, which can only read and write rows. Migrations run as `migrator`: the entrypoint script of `migrate` puts `MIGRATOR_DATABASE_URL` in `DATABASE_URL`. A manual migration therefore also goes through that service: `docker compose run --rm -T acme-migrate`.
 - On large PostgreSQL tables, set a `lock_timeout` and create indexes with `postgresql_concurrently=True` inside `op.get_context().autocommit_block()`.
 - Take and verify a backup before any destructive migration.
+- Migrations use their own engine (`alembic/env.py`, Recipe 2). The application engine stops every statement after 30 seconds, which would abort a long migration.
+- A revision ID has at most 32 characters. A longer one fails, because Alembic stores it in a `VARCHAR(32)` column.
 - Every database modification requires a new revision script under `alembic/versions/` containing both `upgrade()` and `downgrade()` methods.
 
 ### Standard 8: Concurrency Safety & Atomic Financial/Quota Operations
@@ -392,7 +395,7 @@ class ResourceStatus(StrEnum):
 # 2. app/models/entities.py - SQLAlchemy 2.0 Modern Async Declarative Models
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, String, Text, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.models.enums import ResourceStatus, UserRole
@@ -432,13 +435,14 @@ class User(Base):
 
 class Resource(Base):
     __tablename__ = "resources"
+    # Matches the list query: filter by owner, newest first
+    __table_args__ = (Index("ix_resources_user_id_created_at", "user_id", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(
         String(64),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -487,12 +491,50 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id')
     )
-    op.create_index(op.f('ix_resources_user_id'), 'resources', ['user_id'], unique=False)
+    op.create_index('ix_resources_user_id_created_at', 'resources', ['user_id', 'created_at'])
 
 def downgrade() -> None:
-    op.drop_index(op.f('ix_resources_user_id'), table_name='resources')
+    op.drop_index('ix_resources_user_id_created_at', table_name='resources')
     op.drop_table('resources')
 ```
+
+---
+
+File: `alembic/env.py`
+
+```python
+import asyncio
+
+from alembic import context
+from sqlalchemy import Connection
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.core.config import settings
+from app.models import auth, entities  # noqa: F401 - every module with models, or autogenerate drops its tables
+
+
+def run_migrations(connection: Connection) -> None:
+    context.configure(connection=connection, target_metadata=entities.Base.metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+async def main() -> None:
+    engine = create_async_engine(
+        settings.DATABASE_URL.get_secret_value(),
+        poolclass=NullPool,
+        hide_parameters=True,
+        connect_args={"server_settings": {"lock_timeout": "5000"}},  # Fail instead of blocking the live application
+    )
+    async with engine.connect() as connection:
+        await connection.run_sync(run_migrations)
+
+
+asyncio.run(main())
+```
+
+`alembic check` reports models that have no migration. Run it in CI after `alembic upgrade head`.
 
 ---
 
@@ -553,7 +595,7 @@ from sqlalchemy import CursorResult, delete, select
 from app.core.auth import CurrentUserId
 from app.core.database import DbSession
 from app.models.entities import Resource
-from app.schemas.resources import ResourceCreate, ResourceResponse
+from app.schemas.resources import ResourceCreate, ResourceResponse, ResourceUpdate
 
 router = APIRouter(prefix="/v1/resources", tags=["Resources"])
 
@@ -607,6 +649,17 @@ async def get_resource(resource_id: str, user_id: CurrentUserId, db: DbSession) 
     return resource
 
 
+@router.patch("/{resource_id}", response_model=ResourceResponse, summary="Update Resource")
+async def update_resource(resource_id: str, payload: ResourceUpdate, user_id: CurrentUserId, db: DbSession) -> Resource:
+    resource = await get_resource(resource_id, user_id, db)  # 404 for another tenant's record
+    # exclude_none: an explicit null must not reach a NOT NULL column
+    for field, value in payload.model_dump(mode="json", exclude_none=True).items():
+        setattr(resource, field, value)
+    await db.commit()
+    await db.refresh(resource)
+    return resource
+
+
 @router.delete("/{resource_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete Resource")
 async def delete_resource(resource_id: str, user_id: CurrentUserId, db: DbSession) -> None:
     stmt = delete(Resource).where(Resource.id == resource_id, Resource.user_id == user_id)
@@ -626,6 +679,7 @@ File: `app/services/tasks.py` (install `celery[redis]`; plain `celery` lacks pac
 from typing import Any
 
 from celery import Celery, Task
+from celery.schedules import crontab
 
 from app.core.config import settings
 
@@ -633,6 +687,8 @@ celery_app = Celery(
     "app_worker",
     broker=settings.CELERY_BROKER_URL.get_secret_value(),
     backend=settings.CELERY_RESULT_BACKEND.get_secret_value(),
+    # Every other module that defines tasks. The worker discards tasks from modules that are not listed.
+    include=["app.services.maintenance", "app.services.notifications"],
 )
 
 celery_app.conf.update(
@@ -652,6 +708,9 @@ celery_app.conf.update(
     # Must be longer than task_time_limit, or Redis redelivers tasks that are still running
     broker_transport_options={"visibility_timeout": 3600},
     result_expires=86400,
+    beat_schedule={
+        "delete-expired-rows": {"task": "delete_expired_rows", "schedule": crontab(hour=3, minute=0)},
+    },
 )
 
 
@@ -668,6 +727,8 @@ def execute_heavy_task(self: Task, payload_dict: dict[str, Any]) -> dict[str, An
     # Perform compute, generate exports, send batched notifications
     return {"status": "SUCCESS", "task_id": task_id, "output": "Completed successfully."}
 ```
+
+Tasks are synchronous functions. A task that needs the database runs one coroutine with `asyncio.run()` and opens its session with `TaskSessionLocal` (Recipe 8). `AsyncSessionLocal` fails there from the second task on, because its pooled connections belong to the event loop of the first task. Example: `app/services/maintenance.py` in `references/auth.md`.
 
 ---
 
@@ -786,6 +847,7 @@ from typing import Annotated
 
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 
@@ -795,9 +857,14 @@ engine = create_async_engine(
     max_overflow=settings.DB_MAX_OVERFLOW,
     pool_pre_ping=True,
     pool_recycle=1800,
+    hide_parameters=True,  # Database errors must not write emails or password hashes to the log
     connect_args={"server_settings": {"statement_timeout": "30000"}},  # milliseconds
 )
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+# For Celery tasks only. Every asyncio.run() has a new event loop, so connections cannot be reused.
+task_engine = create_async_engine(settings.DATABASE_URL.get_secret_value(), poolclass=NullPool, hide_parameters=True)
+TaskSessionLocal = async_sessionmaker(task_engine, expire_on_commit=False)
 
 
 async def get_db() -> AsyncGenerator[AsyncSession]:
@@ -936,11 +1003,11 @@ import asyncio
 import ipaddress
 import socket
 
-import httpx
+import httpx2
 
 MAX_RESPONSE_BYTES = 1_000_000
 TOTAL_TIMEOUT_SECONDS = 15
-NAT64 = ipaddress.ip_network("64:ff9b::/96")  # is_global, but can embed a private IPv4 address
+PUBLIC_IPV6 = ipaddress.ip_network("2000::/3")  # is_global is also true for unassigned and NAT64 ranges
 
 
 class UnsafeURLError(ValueError):
@@ -950,9 +1017,10 @@ class UnsafeURLError(ValueError):
 def is_public_ip(value: str) -> bool:
     ip = ipaddress.ip_address(value)
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip in NAT64:
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip not in PUBLIC_IPV6 or ip.sixtofour:  # 6to4 can embed a private IPv4 address
             return False
-        ip = ip.ipv4_mapped or ip
     return ip.is_global and not ip.is_multicast
 
 
@@ -970,8 +1038,8 @@ async def _resolve_public_ip(host: str, port: int) -> str:
 async def safe_post(url: str, content: bytes, headers: dict[str, str]) -> tuple[int, bytes]:
     """POST to a user-supplied URL. Connects to the validated IP, so DNS rebinding has no effect."""
     try:
-        target = httpx.URL(url)
-    except httpx.InvalidURL as exc:
+        target = httpx2.URL(url)
+    except httpx2.InvalidURL as exc:
         raise UnsafeURLError("Invalid URL.") from exc
     if target.scheme not in ("http", "https") or not target.host or target.userinfo:
         raise UnsafeURLError("Only plain http(s) URLs are allowed.")
@@ -981,7 +1049,7 @@ async def safe_post(url: str, content: bytes, headers: dict[str, str]) -> tuple[
     async with asyncio.timeout(TOTAL_TIMEOUT_SECONDS):
         hostname = target.raw_host.decode()
         ip = await _resolve_public_ip(hostname, target.port or (443 if target.scheme == "https" else 80))
-        async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=10.0) as client:
+        async with httpx2.AsyncClient(follow_redirects=False, trust_env=False, timeout=10.0) as client:
             async with client.stream(
                 "POST",
                 target.copy_with(host=ip),
@@ -1067,21 +1135,25 @@ async def ready(db: DbSession) -> dict[str, str]:
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 
 from app.apis import api_router, health
 from app.core.config import settings
 from app.core.database import engine
 from app.core.exceptions import setup_exception_handlers
+from app.utils.logger import RequestIdMiddleware, setup_logging
+
+setup_logging()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx2.AsyncClient(timeout=10.0) as client:
         app.state.http = client
         yield
     await engine.dispose()
+
 
 is_production = settings.ENVIRONMENT == "production"
 app = FastAPI(
@@ -1092,6 +1164,7 @@ app = FastAPI(
     openapi_url=None if is_production else "/openapi.json",
 )
 setup_exception_handlers(app)
+app.add_middleware(RequestIdMiddleware)
 app.include_router(health.router)
 app.include_router(api_router, prefix="/api")
 ```
@@ -1106,6 +1179,7 @@ app.include_router(api_router, prefix="/api")
 File: `app/core/limiter.py`
 
 ```python
+import ipaddress
 import logging
 from collections.abc import Awaitable, Callable
 
@@ -1117,6 +1191,14 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 redis = Redis.from_url(settings.REDIS_URL.get_secret_value(), socket_timeout=2, socket_connect_timeout=2)
+
+
+def client_network(request: Request) -> str:
+    """One client. An IPv6 user controls a whole /64 network, so all its addresses count as one."""
+    host = request.client.host if request.client else "unknown"
+    if ":" not in host or "." in host:
+        return host
+    return str(ipaddress.ip_network(f"{host}/64", strict=False))
 
 
 async def enforce_rate_limit(
@@ -1148,14 +1230,71 @@ def rate_limit(
     """Per client IP. Usage: dependencies=[Depends(rate_limit("search", 30, 60, fail_open=True))]"""
 
     async def dependency(request: Request) -> None:
-        ip = request.client.host if request.client else "unknown"
-        await enforce_rate_limit(name, ip, limit, window_seconds, fail_open)
+        await enforce_rate_limit(name, client_network(request), limit, window_seconds, fail_open)
 
     return dependency
 ```
 
 - Keep `fail_open=False` for login, signup, reset, 2FA, and anything that costs money. Use `fail_open=True` only where availability matters more than the limit.
-- For login, also limit per account identifier. Attackers rotate IP addresses.
+- For login, also limit per account identifier. Attackers rotate IP addresses. The cost of this limit: someone who knows an email address can block its login for one window, so keep the window short and never lock an account permanently.
+
+---
+
+### Recipe 14: Structured Logging & Request ID
+
+Without this file, Python drops every message below `WARNING`, so successful logins never reach the audit log.
+
+File: `app/utils/logger.py`
+
+```python
+import json
+import logging
+from contextvars import ContextVar
+from datetime import UTC, datetime
+
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line. Line breaks in user input are escaped, so nobody can forge a log entry."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry = {
+            "time": datetime.fromtimestamp(record.created, UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "request_id": request_id.get(),
+        }
+        if record.exc_info:
+            entry["exception"] = self.formatException(record.exc_info)
+        return json.dumps(entry)
+
+
+class RequestIdMiddleware:
+    """Adds the X-Request-ID of the proxy to every log line of the request."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            request_id.set(Headers(scope=scope).get("x-request-id"))
+        await self.app(scope, receive, send)
+
+
+def setup_logging() -> None:
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    for name in ("uvicorn", "uvicorn.access"):
+        logging.getLogger(name).handlers.clear()
+        logging.getLogger(name).propagate = True
+    logging.getLogger("httpx2").setLevel(logging.WARNING)  # Logs full URLs, which can contain keys
+```
 
 ---
 
@@ -1164,18 +1303,21 @@ def rate_limit(
 ### A. Testing & Quality Assurance Standard
 All backend changes must be covered by automated test suites under `app/tests/`:
 
-1. **Test Environment**: Tests must run with `ENVIRONMENT=testing` using isolated test databases or NullPool connections.
-2. **Pytest Asyncio Fixture Scopes**: Configure `pytest.ini` to guarantee matching loop scopes across fixtures:
+1. **Test Environment**: Tests run with `ENVIRONMENT=testing` against a real, throwaway PostgreSQL and Valkey. They never read `.env` values, so they cannot reach real data. The setup and a complete example are in `references/quality-observability.md`.
+2. **One Event Loop**: The engine and the Redis client keep connections, so all tests and fixtures share one loop. File: `pytest.ini`
    ```ini
    [pytest]
    asyncio_mode = auto
-   asyncio_default_fixture_loop_scope = function
+   asyncio_default_fixture_loop_scope = session
+   asyncio_default_test_loop_scope = session
+   pythonpath = .
+   testpaths = app/tests
    ```
 3. **Dependency Overrides**: Use `app.dependency_overrides` to inject mock authenticated user IDs without hitting external auth providers:
    ```python
    app.dependency_overrides[get_current_user_id] = lambda: "test_user_123"
    ```
-4. **Async Fixtures**: Declare async tests with `@pytest.mark.asyncio`.
+4. **Async Tests**: Write `async def test_...`. With `asyncio_mode = auto` no marker is needed. Do not use `TestClient` with the database: it starts its own event loop.
 5. **Tenant Isolation Tests**: Every resource has a test in which user B requests, updates, and deletes user A's record and receives `404`.
 6. **Mocking External APIs**: Use `unittest.mock.patch` to mock third-party HTTP calls, ensuring tests run reliably offline.
 
@@ -1196,7 +1338,7 @@ When designing FastAPI endpoints that accept IDs susceptible to directory traver
 A `:path` parameter also matches every deeper route (`/{id}/messages`), so register it last. It adds no protection by itself: the handler must validate the ID against a strict pattern such as `^[A-Za-z0-9_-]{1,64}$` before using it. If a plain `404` is acceptable, use a normal parameter.
 
 ### D. Observability & Supply Chain
-- Emit structured JSON logs that include the `X-Request-ID` set by the proxy. Never log tokens, passwords, cookies, or full request bodies.
+- Emit structured JSON logs that include the `X-Request-ID` set by the proxy (Recipe 14). Never log tokens, passwords, cookies, or full request bodies.
 - Keep `/metrics`, `/docs`, and admin dashboards off the public proxy, or put them behind authentication.
 - Alert on error rate, p95 latency, queue depth, database connections, and disk usage.
 - Lock dependencies with hashes (`uv pip compile requirements.in --universal --python-version 3.14 --generate-hashes -o requirements.txt`). Run `pip-audit` in CI and every night, because CVEs are published after a build.
@@ -1211,7 +1353,7 @@ Before completing any backend code modification or submitting a PR, the AI agent
 
 - [ ] **No Host Ports Exposed**: Docker configuration does not bind database or cache ports to `0.0.0.0`.
 - [ ] **Strict `.env > config > import from config`**: All variables reside in `.env`. They are parsed via `app/core/config.py`, and imported via `from app.core.config import settings` (zero `os.getenv` in routes).
-- [ ] **Settings Match**: `Settings`, `.env`, and `.env.example` contain the same variables, except those that only PostgreSQL, Valkey, or the `migrate` service reads. No other env file exists.
+- [ ] **Settings Match**: `Settings`, `.env`, and `.env.example` contain the same variables, except those that only PostgreSQL, Valkey, the `migrate` service, or the frontend reads. No other env file exists.
 - [ ] **Zero-Defaults Respected**: All secrets and environment variables are defined in `Settings` without fallback strings.
 - [ ] **Alembic Migration Present**: Any ORM model addition or modification in `entities.py` includes a corresponding migration script in `alembic/versions/`.
 - [ ] **Async Non-Blocking**: No synchronous blocking network calls or CPU loops inside `async def` routes.
@@ -1229,6 +1371,6 @@ Before completing any backend code modification or submitting a PR, the AI agent
 - [ ] **Endpoints Authenticated**: Every non-public route, including streaming and task status, depends on `CurrentUserId`.
 - [ ] **Auth Endpoints Rate-Limited**: Login, signup, reset, and 2FA use the Redis limiter.
 - [ ] **No Data Leaks in Errors or Logs**: Error responses contain no input values, stack traces, or secrets.
-- [ ] **Background Tasks Are Idempotent**: Tasks have time limits and are safe to run twice.
+- [ ] **Background Tasks Are Idempotent**: Tasks have time limits and are safe to run twice. Their module is in `include`, and database access uses `TaskSessionLocal`.
 - [ ] **Clean Router Registration**: New routers are mounted in `app/apis/__init__.py`.
 - [ ] **Automated Tests Pass**: Pytest suite executes cleanly without regressions.

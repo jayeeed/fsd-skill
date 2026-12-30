@@ -71,6 +71,7 @@ Use the newest release line that has long-term support, at its newest patch vers
 | :--- | :--- | :--- | :--- |
 | Node.js | **26 LTS** | April 2029 | 24 is the older LTS line. Odd-numbered versions never become LTS. |
 | Next.js | **16 LTS**, at least 16.4.1 | October 2027 | 15 ends in January 2027. Versions before 16.4.1 have unauthenticated remote code execution flaws. |
+| TypeScript | **6.0**, newest patch | No LTS lines exist | 7 does not work with `eslint-config-next` yet: `npm install` stops with a peer dependency error. Change to 7 when `npm view typescript-eslint peerDependencies` allows it. |
 | React, Tailwind CSS, Zod, and other libraries | Newest stable major version, locked | No LTS lines exist | Security fixes arrive only in new releases, so update at least monthly. |
 
 - Before you add or change a version, check support dates on `https://endoflife.date/<product>` and the exact version on `https://osv.dev`. If it is affected, use the nearest fixed patch in the same line. If there is none, use the neighboring supported line.
@@ -121,6 +122,7 @@ frontend/
     ├── hooks/                   # React Query and custom hooks (useResources, useEventStream)
     ├── lib/                     # Client utilities and helpers
     │   ├── auth-fetch.ts        # In-memory access token, refresh, and authenticated fetch
+    │   ├── session.ts           # Sign in and sign out, cache cleanup, other tabs
     │   └── utils.ts             # cn(), formatCurrency(), formatCompactNumber()
     ├── store/                   # Zustand global client state stores
     │   ├── useAuthStore.ts      # Session status and login/logout (never the token)
@@ -250,7 +252,7 @@ Every production frontend application must strictly comply with these nine stand
     return send();
   }
   ```
-- After `logout()`, clear the stores and query cache (Standard 7), and tell other tabs with a `BroadcastChannel`, so they do the same.
+- Sign in and sign out through `startSession()` and `endSession()` (Recipe 5). They clear cached data and keep other tabs in step.
 - **WebSockets**: send the access token as the first message, never in the URL. When the server closes the connection, get a new token and reconnect with increasing delays.
 - Encode every dynamic path segment: `` authFetch(`/api/v1/resources/${encodeURIComponent(id)}`) ``.
 - **Never send spoofable client identity headers like `X-User-Id` from client code.** Identity must be derived from cryptographically verified tokens on the server.
@@ -262,7 +264,7 @@ Every production frontend application must strictly comply with these nine stand
   ```json
   "dev": "API_INTERNAL_URL=$(grep '^API_INTERNAL_URL=' ../.env | cut -d= -f2-) next dev"
   ```
-  Add `http://localhost:3000` to `ALLOWED_ORIGINS` on the development machine. Without it the session refresh answers `403`.
+  Add `http://localhost:3000` to `ALLOWED_ORIGINS` on the development machine. Without it the session refresh answers `403`. Use Chrome or Firefox for local work: Safari does not store `Secure` cookies from `http://localhost`, so every reload signs the user out.
 - **Never create `.env.local`, `.env.production`, or `frontend/.env`.** All variables are in the one `.env` (`docker-engineering` skill, Standard 1). If the Next.js app is the project root itself, it reads that `.env` without help.
 - In reverse proxy configs (Nginx), disable buffering and extend the read timeout for streaming endpoints only:
   ```nginx
@@ -272,7 +274,7 @@ Every production frontend application must strictly comply with these nine stand
 - `X-Accel-Buffering: no` is a **response** header set by the backend. Setting it with `proxy_set_header` has no effect.
 - Every stream or long request can be cancelled with an `AbortController`. For work longer than a few minutes, use a background job with a status endpoint.
 
-### Standard 6: Strict Accessibility & Screen Reader Alternatives (WCAG 2.1 AA)
+### Standard 6: Strict Accessibility & Screen Reader Alternatives (WCAG 2.2 AA)
 All UI components must be fully accessible:
 1. **Charts & Visualizations**: Every SVG, canvas, or complex graphical chart must be marked `aria-hidden="true"` and paired with a visually hidden semantic HTML `<table className="sr-only">`:
    ```tsx
@@ -313,7 +315,7 @@ All UI components must be fully accessible:
   npx openapi-typescript openapi.json -o src/types/api.ts
   ```
 - The React Compiler (`reactCompiler: true`) is optional. With it, do not add `useMemo` or `useCallback` by hand.
-- On signout, or when a session refresh fails, call `setAccessToken(null)`, reset the client stores, **and call `queryClient.clear()`**. Otherwise the next user on the same browser sees cached data from the previous one.
+- On signout, or when a session refresh fails, call `setAccessToken(null)`, reset the client stores, **and call `queryClient.clear()`** (Recipe 5). Otherwise the next user on the same browser sees cached data from the previous one.
 
 ### Standard 8: Production Standalone Containerization & Browser-Only API Isolation
 - **Next.js Standalone Configuration (`next.config.ts`)**:
@@ -378,7 +380,8 @@ All UI components must be fully accessible:
   }
 
   export const config = {
-    matcher: ["/((?!api|health|_next/static|_next/image|favicon.ico).*)"],
+    // "api/" and "health$" are exact: a page such as /healthcare must still get the policy
+    matcher: ["/((?!api/|health$|_next/static|_next/image|favicon\\.ico$).*)"],
   };
   ```
   - A nonce needs a new HTML page per request. Call `await connection()` (from `next/server`) in the root layout. Without it, prerendered pages have no nonce and their scripts are blocked.
@@ -485,6 +488,7 @@ export function OverviewSection() {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { authFetch } from "@/lib/auth-fetch";
+import { ApiError } from "@/lib/session";
 
 // Checked at runtime. Field names match the backend schema (snake_case).
 const resourceSchema = z.object({
@@ -500,7 +504,7 @@ export type ResourceItem = z.infer<typeof resourceSchema>;
 const resourcesKey = ["resources"] as const;
 
 async function ensureOk(res: Response, message: string): Promise<Response> {
-  if (!res.ok) throw new Error(`${message} (${res.status})`);
+  if (!res.ok) throw new ApiError(message, res.status);
   return res;
 }
 
@@ -566,7 +570,7 @@ export const useResourceUiStore = create<ResourceUiState>((set) => ({
 
 ---
 
-### Recipe 3: Accessible Modal Dialog Component (WCAG 2.1 AA)
+### Recipe 3: Accessible Modal Dialog Component (WCAG 2.2 AA)
 
 File: `src/components/shared/AccessibleModal.tsx`
 
@@ -734,6 +738,92 @@ export function useEventStream() {
 
 ---
 
+### Recipe 5: Session Start, Session End & Query Client
+
+File: `src/lib/session.ts`
+
+```typescript
+import { QueryCache, QueryClient } from "@tanstack/react-query";
+import { logout, setAccessToken } from "@/lib/auth-fetch";
+import { useResourceUiStore } from "@/store/useResourceUiStore";
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(`${message} (${status})`);
+  }
+}
+
+const SIGN_IN = "/auth/signin";
+
+export const queryClient = new QueryClient({
+  // authFetch already tried a refresh, so a 401 that arrives here means that the session is over
+  queryCache: new QueryCache({ onError: (error) => isSignedOut(error) && leave() }),
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      // A 4xx answer does not change when the request is repeated
+      retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status < 500),
+    },
+  },
+});
+
+function isSignedOut(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+// Every store that holds data of the user is reset here
+function clearUserData(): void {
+  setAccessToken(null);
+  queryClient.clear();
+  useResourceUiStore.getState().reset();
+}
+
+function leave(): void {
+  clearUserData();
+  // A full page load on purpose: it also removes data that components still hold
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  if (window.location.pathname !== SIGN_IN) window.location.assign(SIGN_IN);
+}
+
+// The refresh cookie belongs to all tabs. If one tab changes the user, the others must not keep the old data.
+const channel = typeof window === "undefined" ? null : new BroadcastChannel("session");
+channel?.addEventListener("message", () => {
+  clearUserData();
+  window.location.reload();
+});
+
+export function startSession(accessToken: string): void {
+  clearUserData();
+  setAccessToken(accessToken);
+  channel?.postMessage("changed");
+}
+
+export async function endSession(): Promise<void> {
+  await logout(); // Throws if the server did not end the session. Show the error and let the user try again.
+  channel?.postMessage("changed");
+  leave();
+}
+```
+
+File: `src/components/providers/QueryProvider.tsx`
+
+```tsx
+"use client";
+
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/lib/session";
+
+// One shared client is safe here only because private data is never loaded on the server (Standard 7)
+export function QueryProvider({ children }: { children: React.ReactNode }) {
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
+```
+
+- The sign-in page calls `/api/v1/auth/login` with `fetch`, then `startSession(access_token)`. If the answer is `401` with `code_required`, ask for the 2FA code and send the same request with `code`.
+- Mutations that receive a `401` show their error. The next query then ends the session.
+
+---
+
 ## 6. Developer & Testing Runbook
 
 ```bash
@@ -769,7 +859,7 @@ Before completing any frontend code modification or submitting a PR, the AI agen
 - [ ] **Accessibility (Modals)**: Modals declare `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, and dismiss on `Escape`.
 - [ ] **Skip Navigation**: Dashboard layout retains `<a href="#main-content">Skip to main content</a>`.
 - [ ] **Auth Token Handling**: REST calls use `authFetch()`; no token is written to `localStorage` or `sessionStorage`; no spoofed client headers like `X-User-Id` are attached.
-- [ ] **Session Cleanup**: Signout resets Zustand stores and calls `queryClient.clear()`.
+- [ ] **Session Cleanup**: Sign-in and sign-out use `startSession()` and `endSession()`. Every store with user data is reset in `clearUserData()`.
 - [ ] **No Public Secrets**: No secret is in a `NEXT_PUBLIC_*` variable or in client code.
 - [ ] **One Env File**: The frontend has no env file of its own. Every variable that the code reads is in the `.env` and `.env.example` of the project root, except `NODE_ENV`, `CI`, and `NEXT_PUBLIC_*`.
 - [ ] **Untrusted Content**: HTML is sanitized. User-supplied links and redirect targets are validated.
