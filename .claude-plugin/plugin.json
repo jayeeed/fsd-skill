@@ -1,0 +1,11 @@
+{
+  "name": "full-stack-development",
+  "version": "1.0.0",
+  "description": "Skills for production full-stack development: FastAPI backend, Next.js frontend, and Docker.",
+  "author": {
+    "name": "jayeeed",
+    "url": "https://github.com/jayeeed"
+  },
+  "repository": "https://github.com/jayeeed/full-stack-development",
+  "license": "MIT"
+}

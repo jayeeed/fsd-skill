@@ -1,0 +1,15 @@
+{
+  "name": "full-stack-development",
+  "description": "Skills for production full-stack development.",
+  "owner": {
+    "name": "jayeeed",
+    "url": "https://github.com/jayeeed"
+  },
+  "plugins": [
+    {
+      "name": "full-stack-development",
+      "description": "FastAPI backend, Next.js frontend, and Docker skills.",
+      "source": "./"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "full-stack-development",
+  "version": "1.0.0",
+  "description": "Claude Code skills for production full-stack development: FastAPI backend, Next.js frontend, and Docker.",
+  "keywords": ["claude", "claude-code", "claude-skills", "agent-skills", "fastapi", "nextjs", "docker", "full-stack"],
+  "license": "MIT",
+  "author": "jayeeed",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayeeed/full-stack-development.git"
+  },
+  "type": "module",
+  "bin": {
+    "full-stack-development": "bin/cli.js"
+  },
+  "files": ["bin", "skills", ".claude-plugin"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
