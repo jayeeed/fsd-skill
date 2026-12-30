@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const HELP = `Usage: full-stack-development [install|uninstall] [options]
+const HELP = `Usage: ai-fsd [install|uninstall] [options]
 
   install      Copy the skills to ~/.claude/skills (default). Also updates them.
   uninstall    Remove the skills that this tool installed.

@@ -13,14 +13,14 @@ Three [Claude Code](https://code.claude.com/docs) skills for building production
 With npm (Node.js 20 or newer), for all your projects:
 
 ```bash
-npx full-stack-development@latest
+npx ai-fsd@latest
 ```
 
 Or install the command permanently:
 
 ```bash
-npm install -g full-stack-development
-full-stack-development
+npm install -g ai-fsd
+ai-fsd
 ```
 
 Then start a new Claude Code session.
@@ -30,7 +30,7 @@ Then start a new Claude Code session.
 Type these inside Claude Code:
 
 ```
-/plugin marketplace add jayeeed/full-stack-development
+/plugin marketplace add jayeeed/fsd-skill
 /plugin install full-stack-development@full-stack-development
 ```
 
@@ -52,11 +52,11 @@ As a plugin, the names start with the plugin name: `/full-stack-development:dock
 
 | Command | Result |
 | :--- | :--- |
-| `npx full-stack-development@latest` | Installs or updates the skills in `~/.claude/skills` |
-| `npx full-stack-development --project` | Installs them only for the current project, in `.claude/skills` |
-| `npx full-stack-development --dir <path>` | Installs them in another folder, for other tools that read `SKILL.md` |
-| `npx full-stack-development --force` | Replaces skills of the same name that you already have, and keeps a backup |
-| `npx full-stack-development uninstall` | Removes them |
+| `npx ai-fsd@latest` | Installs or updates the skills in `~/.claude/skills` |
+| `npx ai-fsd --project` | Installs them only for the current project, in `.claude/skills` |
+| `npx ai-fsd --dir <path>` | Installs them in another folder, for other tools that read `SKILL.md` |
+| `npx ai-fsd --force` | Replaces skills of the same name that you already have, and keeps a backup |
+| `npx ai-fsd uninstall` | Removes them |
 
 An update replaces the installed files, so do not edit them there. The installer changes nothing else on your computer and runs only when you call it.
 
