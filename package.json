@@ -1,8 +1,8 @@
 {
   "name": "ai-fsd",
-  "version": "1.0.0",
-  "description": "Claude Code skills for production full-stack development: FastAPI backend, Next.js frontend, and Docker.",
-  "keywords": ["claude", "claude-code", "claude-skills", "agent-skills", "fastapi", "nextjs", "docker", "full-stack"],
+  "version": "1.2.0",
+  "description": "AI-FSD: Claude Code skills for production full-stack development: FastAPI backend, Next.js frontend, UX design, and Docker.",
+  "keywords": ["claude", "claude-code", "claude-skills", "agent-skills", "fastapi", "nextjs", "docker", "ui", "ux", "full-stack"],
   "license": "MIT",
   "author": "jayeeed",
   "repository": {
@@ -13,7 +13,7 @@
   "bin": {
     "ai-fsd": "bin/cli.js"
   },
-  "files": ["bin", "skills", ".claude-plugin"],
+  "files": ["bin", "skills", ".claude-plugin", "!**/__pycache__"],
   "engines": {
     "node": ">=20"
   },

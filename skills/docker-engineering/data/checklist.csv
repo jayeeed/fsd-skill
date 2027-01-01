@@ -1,0 +1,31 @@
+Check,Requirement
+Host Ports,"Locally only Nginx has `ports:`, bound to `127.0.0.1`. The production file has no `ports:` at all, and Nginx has `expose:` with port 80."
+Readable Compose,"No `environment:` and no `${...}` in Compose files, only `env_file: .env`. Images, tags, ports, and limits are written directly. One empty line between services and between networks, none inside a service (Standard 11)."
+One Env File,"`scripts/check.sh` was run in the project and prints nothing: only `.env` and `.env.example` exist, with the same variables, and nothing refers to an old env file."
+One Place per Value,"Nothing in `.env` repeats a Compose file, Dockerfile, or script, and no variable that something reads is missing."
+Least Secrets,"Services that read no variables, such as Nginx, have no `env_file`. The API uses the `app` role, not the administrator."
+Capacity,"Database connections, Valkey memory, and the sum of the memory limits follow the rules in `references/dockerfiles.md` (Specification E) and `references/compose.md`."
+No Secrets in Images,No Dockerfile copies `.env`. Every build context has a `.dockerignore`.
+Resource Limits Assigned,"Every service includes multiline block `x-resource-profiles` (`*low`, `*mid`, or `*high`)."
+Healthchecks Configured,Every long-running service except `beat` has a `HEALTHCHECK` in its Dockerfile. PostgreSQL has it in Compose.
+Dependencies Use `service_healthy`,Inter-service dependencies specify `condition: service_healthy`.
+Non-Root & Hardened,"API, worker, and frontend images run as an unprivileged user, with `*hardened` applied."
+Two Networks,"All containers share one bridge network, and only Nginx also joins the external `edge-net`. Valkey requires a password."
+Migrations Isolated,"Migrations run in the `migrate` service, not in the API start command."
+TLS Enforced,No plain HTTP port is reachable from the internet.
+Real Client IP,"`set_real_ip_from` matches the subnet of `edge-net`, and the Nginx log shows visitor addresses."
+Versions Are Supported & Clean,"Every image follows the Version Policy, and Trivy reports no fixable CVE of any severity in the images you build."
+"Immutable Tags, Signed","Images carry a release number written in Compose, a signature, and an SBOM."
+Database Roles,"The API and worker connect as `app`, migrations as `migrator`, and nothing uses the superuser."
+Egress Restricted,Containers cannot reach the cloud metadata address or private networks.
+Backups Restorable,"Dumps are copied off-host, and a restore has been tested."
+Non-TTY Compliance,"Automated scripts, CI commands, and backup pipes use `-T` or `-i` (never `-t` or `-it`)."
+Persistent Data Segregated,"Stateful data binds strictly to `./docker-data/<service>`, and production uses its own `-prod` folders. There are no named volumes."
+Clean Compose,"No `command:`, `entrypoint:`, or `healthcheck:` in Compose files (only PostgreSQL has a `healthcheck:`), and block style only (Standard 11)."
+No Comments,"No comments, section headers, or divider lines in Docker, Nginx, and env files."
+Configuration in Images,Own config files are copied in the Dockerfile. Any mounted config uses `:ro`.
+Project Prefix,"Every service, container, built image, and network name starts with the project name."
+Production Namespacing,"Production containers, images, and networks end with `-prod`. Service names are the same in both files, except `<project>-nginx-prod`."
+"Real Names, Plain Networks","No `aliases:`, `ipam:`, or `subnet:` in Compose."
+Log Rotation Configured,Production containers specify `json-file` log size limits.
+Orphan Container Prevention,Startup commands include `--remove-orphans`.

@@ -203,4 +203,95 @@ Call `setup_telemetry(app, engine)` at the end of `app/main.py`. Do not record r
 
 ## 4. Audit Log
 
-The `audit` logger works only after `setup_logging()` (Recipe 14 in `SKILL.md`). Write security events to the separate `audit` logger: login, failed login, logout, password and 2FA changes, role changes, API key creation, data export, and admin actions. Include time, user ID, IP address, request ID, and result. Never include secrets. Send the log to storage the application cannot change, and keep it for at least 90 days.
+The `audit` logger works only after `setup_logging()` (Recipe 14). Write security events to the separate `audit` logger: login, failed login, logout, password and 2FA changes, role changes, API key creation, data export, and admin actions. Include time, user ID, IP address, request ID, and result. Never include secrets. Send the log to storage the application cannot change, and keep it for at least 90 days.
+
+---
+
+## A. Testing & Quality Assurance Standard
+All backend changes must be covered by automated test suites under `app/tests/`:
+
+1. **Test Environment**: Tests run with `ENVIRONMENT=testing` against a real, throwaway PostgreSQL and Valkey. They never read `.env` values, so they cannot reach real data. The setup and a complete example are in `references/quality-observability.md`.
+2. **One Event Loop**: The engine and the Redis client keep connections, so all tests and fixtures share one loop. File: `pytest.ini`
+   ```ini
+   [pytest]
+   asyncio_mode = auto
+   asyncio_default_fixture_loop_scope = session
+   asyncio_default_test_loop_scope = session
+   pythonpath = .
+   testpaths = app/tests
+   ```
+3. **Dependency Overrides**: Use `app.dependency_overrides` to inject mock authenticated user IDs without hitting external auth providers:
+   ```python
+   app.dependency_overrides[get_current_user_id] = lambda: "test_user_123"
+   ```
+4. **Async Tests**: Write `async def test_...`. With `asyncio_mode = auto` no marker is needed. Do not use `TestClient` with the database: it starts its own event loop.
+5. **Tenant Isolation Tests**: Every resource has a test in which user B requests, updates, and deletes user A's record and receives `404`.
+6. **Mocking External APIs**: Use `unittest.mock.patch` to mock third-party HTTP calls, ensuring tests run reliably offline.
+
+---
+
+## Recipe 14: Structured Logging & Request ID
+
+Without this file, Python drops every message below `WARNING`, so successful logins never reach the audit log.
+
+File: `app/utils/logger.py`
+
+```python
+import json
+import logging
+from contextvars import ContextVar
+from datetime import UTC, datetime
+
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line. Line breaks in user input are escaped, so nobody can forge a log entry."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry = {
+            "time": datetime.fromtimestamp(record.created, UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "request_id": request_id.get(),
+        }
+        if record.exc_info:
+            entry["exception"] = self.formatException(record.exc_info)
+        return json.dumps(entry)
+
+
+class RequestIdMiddleware:
+    """Adds the X-Request-ID of the proxy to every log line of the request."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            request_id.set(Headers(scope=scope).get("x-request-id"))
+        await self.app(scope, receive, send)
+
+
+def setup_logging() -> None:
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    for name in ("uvicorn", "uvicorn.access"):
+        logging.getLogger(name).handlers.clear()
+        logging.getLogger(name).propagate = True
+    logging.getLogger("httpx2").setLevel(logging.WARNING)  # Logs full URLs, which can contain keys
+```
+
+---
+
+## D. Observability & Supply Chain
+- Emit structured JSON logs that include the `X-Request-ID` set by the proxy (Recipe 14). Never log tokens, passwords, cookies, or full request bodies.
+- Keep `/metrics`, `/docs`, and admin dashboards off the public proxy, or put them behind authentication.
+- Alert on error rate, p95 latency, queue depth, database connections, and disk usage.
+- Lock dependencies with hashes (`uv pip compile requirements.in --universal --python-version 3.14 --generate-hashes -o requirements.txt`). Run `pip-audit` in CI and every night, because CVEs are published after a build.
+- Before adding a package, check its exact name (typosquatting), maintainer, release history, and OSV entries. Prefer versions that are at least 7 days old: `uv pip compile --exclude-newer <date>`.
+- When a task must follow a database change without fail, write an outbox row in the same transaction and let a worker dispatch it.

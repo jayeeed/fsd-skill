@@ -16,6 +16,7 @@ const HELP = `Usage: ai-fsd [install|uninstall] [options]
                The old ones are moved to a backup folder.
   --help       Show this text`;
 
+// Version 1.0.0 wrote this name. A new one would stop its installs from updating.
 const MARKER = ".full-stack-development";
 const source = fileURLToPath(new URL("../skills/", import.meta.url));
 const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));

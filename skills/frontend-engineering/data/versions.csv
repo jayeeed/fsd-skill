@@ -1,0 +1,5 @@
+Component,Use,Supported until,"Not used, and why"
+Node.js,26 LTS,April 2029,24 is the older LTS line. Odd-numbered versions never become LTS.
+Next.js,"16 LTS, at least 16.4.1",October 2027,15 ends in January 2027. Versions before 16.4.1 have unauthenticated remote code execution flaws.
+TypeScript,"6.0, newest patch",No LTS lines exist,7 does not work with `eslint-config-next` yet: `npm install` stops with a peer dependency error. Change to 7 when `npm view typescript-eslint peerDependencies` allows it.
+"React, Tailwind CSS, Zod, and other libraries","Newest stable major version, locked",No LTS lines exist,"Security fixes arrive only in new releases, so update at least monthly."

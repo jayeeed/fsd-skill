@@ -1,0 +1,6 @@
+Image,Use,Supported until,"Not used, and why"
+Python,`python:3.14-alpine`,October 2030,`slim` (Debian) contains HIGH CVEs that have no fix. 3.15 is too new.
+Node.js,`node:26-alpine`,April 2029 (LTS),24 is the older LTS line. Odd-numbered versions never become LTS.
+PostgreSQL,`postgres:18-alpine`,November 2030,19 has no patch release yet.
+Valkey,`valkey/valkey:9.1-alpine`,May 2031,"9.2 is too new. If Redis itself is required, use `redis:8.2-alpine` (until September 2030)."
+Nginx,`nginx:1.30-alpine`,"Stable branch, until 1.32","1.31 is the mainline branch, which gets new features."

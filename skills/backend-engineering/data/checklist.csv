@@ -1,0 +1,24 @@
+Check,Requirement
+No Host Ports Exposed,Docker configuration does not bind database or cache ports to `0.0.0.0`.
+Strict `.env > config > import from config`,"All variables reside in `.env`. They are parsed via `app/core/config.py`, and imported via `from app.core.config import settings` (zero `os.getenv` in routes)."
+Settings Match,"`Settings`, `.env`, and `.env.example` contain the same variables, except those that only PostgreSQL, Valkey, the `migrate` service, or the frontend reads. No other env file exists."
+Zero-Defaults Respected,All secrets and environment variables are defined in `Settings` without fallback strings.
+Alembic Migration Present,Any ORM model addition or modification in `entities.py` includes a corresponding migration script in `alembic/versions/`.
+Async Non-Blocking,No synchronous blocking network calls or CPU loops inside `async def` routes.
+Half-Up Rounding Applied,Benchmarks and scores requiring JS/Excel alignment use `round_half_up()`.
+Multi-Tenant Isolation,Every database query and mutation filters strictly by the authenticated `user_id` / `tenant_id`.
+SSRF Validation,"Any outbound custom URL goes through `safe_post` (public IPs only, pinned connection, no redirects)."
+Explicit Pydantic Schemas,All endpoints accept and return typed Pydantic V2 models.
+Versions Are Supported & Clean,"Every version follows the Version Policy, and `pip-audit` reports nothing."
+No Injection Paths,"No SQL built from strings, no shell calls, no unsafe deserialization (Standard 9)."
+Auth Follows the Reference,"Authentication code matches `references/auth.md`, including its required tests."
+Uploads & WebSockets,They follow `references/uploads-websockets.md`.
+AI Features,"Model output is validated, tools check ownership, and cost limits exist (Standard 10)."
+Static Checks Pass,`ruff check` and `mypy` report no errors.
+Writes Are Committed,Every mutating route calls `await db.commit()` before returning.
+Endpoints Authenticated,"Every non-public route, including streaming and task status, depends on `CurrentUserId`."
+Auth Endpoints Rate-Limited,"Login, signup, reset, and 2FA use the Redis limiter."
+No Data Leaks in Errors or Logs,"Error responses contain no input values, stack traces, or secrets."
+Background Tasks Are Idempotent,"Tasks have time limits and are safe to run twice. Their module is in `include`, and database access uses `TaskSessionLocal`."
+Clean Router Registration,New routers are mounted in `app/apis/__init__.py`.
+Automated Tests Pass,Pytest suite executes cleanly without regressions.

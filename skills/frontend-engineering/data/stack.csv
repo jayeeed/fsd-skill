@@ -1,0 +1,14 @@
+Layer,Recommended Technology,Role & Purpose
+Runtime,Node.js 26 LTS,Build and server runtime
+Framework,Next.js 16 LTS (App Router),"Server-side rendering, routing, and standalone container output"
+UI Library,React 19,Declarative UI rendering with modern hooks and transitions
+Styling & Design,Tailwind CSS v4,"CSS variables via `@theme inline`, semantic utility tokens"
+Client State,Zustand,"Lightweight, unopinionated client-side state management"
+Server State,TanStack React Query,"Query caching, optimistic updates, and background revalidation"
+Icons,Lucide React,"Clean, tree-shakeable, and accessible SVG icon library"
+Validation,Zod,"Runtime checks for API responses, forms, and environment variables"
+Motion,"Motion (`motion`, imported from `motion/react`; formerly Framer Motion)","Smooth, hardware-accelerated animations and page transitions"
+Notifications,Sonner,"Accessible, customizable, theme-aware toast notifications"
+Theme Management,Next Themes,Seamless Dark / Light mode switching with zero flash of unstyled content
+Utility Merging,clsx + tailwind-merge,Conflict-free conditional CSS class resolution via `cn()`
+Testing,Vitest + Testing Library + Playwright + axe,"Unit, component, end-to-end, and accessibility tests"

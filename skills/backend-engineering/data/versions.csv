@@ -1,0 +1,5 @@
+Component,Use,Supported until,"Not used, and why"
+Python,3.14,October 2030,3.15 was released in October 2026 and is too new. 3.13 and older no longer get regular bug fixes.
+PostgreSQL,18,November 2030,19 was released in November 2026 and has no patch release yet.
+Valkey,9.1,May 2031,"9.2 was released in November 2026. If Redis itself is required, use 8.2 (until September 2030). Other Redis 8.x lines end within months."
+Python libraries,"Newest stable version, locked with hashes",No LTS lines exist,"Security fixes arrive only in new releases, so update at least monthly."

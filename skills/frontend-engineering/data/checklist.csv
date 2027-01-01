@@ -1,0 +1,20 @@
+Check,Requirement
+Semantic Theming,"Uses Tailwind CSS v4 design tokens (`bg-background`, `bg-card`, `text-primary`, `border-border`) without arbitrary hardcoded hex strings."
+Numeric Precision,Currency and usage metrics pass through `formatCurrency()` or `formatCompactNumber()` to protect precision.
+Accessibility (Charts),"All visual charts have an accompanying `<table className=""sr-only"">` and the visual container has `aria-hidden=""true""`."
+Accessibility (Modals),"Modals declare `role=""dialog""`, `aria-modal=""true""`, `aria-labelledby`, and dismiss on `Escape`."
+Skip Navigation,"Dashboard layout retains `<a href=""#main-content"">Skip to main content</a>`."
+Auth Token Handling,REST calls use `authFetch()`; no token is written to `localStorage` or `sessionStorage`; no spoofed client headers like `X-User-Id` are attached.
+Session Cleanup,Sign-in and sign-out use `startSession()` and `endSession()`. Every store with user data is reset in `clearUserData()`.
+No Public Secrets,No secret is in a `NEXT_PUBLIC_*` variable or in client code.
+One Env File,"The frontend has no env file of its own. Every variable that the code reads is in the `.env` and `.env.example` of the project root, except `NODE_ENV`, `CI`, and `NEXT_PUBLIC_*`."
+Untrusted Content,HTML is sanitized. User-supplied links and redirect targets are validated.
+Security Headers,"`next.config.ts` sends the headers from Standard 8, and `src/proxy.ts` sends the nonce-based CSP. The browser console shows no CSP errors."
+Validated Responses,API responses pass through a Zod schema.
+Server Boundary,"No private data is cached on the server, and modules with secrets import `server-only`."
+Versions Are Supported & Clean,"Every version follows the Version Policy, and `npm audit` reports 0 vulnerabilities."
+Tests Pass,"Unit, end-to-end, and accessibility tests pass (`references/testing.md`)."
+Proxy Timeout Guard,Streaming endpoints have `proxy_read_timeout 600s` in Nginx and `proxyTimeout: 600_000` for development.
+Browser-Only API Isolation,"WebRTC, WebSocket, and AudioContext SDKs are loaded via runtime dynamic imports or `ssr: false`."
+Type-Safe Code,All components strictly declare TypeScript props and interfaces without `any` regressions.
+Build Validation,`npm run build` succeeds cleanly without compilation or type errors.

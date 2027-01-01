@@ -118,3 +118,28 @@ test("home page has no script errors, CSP violations, or accessibility problems"
 ```
 
 Run end-to-end tests against the full Compose stack with test data, never against production. axe finds only part of all accessibility problems, so also test the main workflow with the keyboard and a screen reader.
+
+---
+
+## Developer & Testing Runbook
+
+```bash
+# Run local development server
+npm run dev
+
+# Execute ESLint validation (script: "eslint ."; Next.js 16 removed `next lint`, and `next build` no longer lints)
+npm run lint
+
+# Validate TypeScript types
+npx tsc --noEmit
+
+# Unit and component tests, then end-to-end and accessibility tests
+npx vitest run
+npx playwright test
+
+# Check all dependencies for known vulnerabilities
+npm audit
+
+# Validate TypeScript types and production standalone build
+npm run build
+```

@@ -1,7 +1,7 @@
 {
-  "name": "full-stack-development",
-  "version": "1.0.0",
-  "description": "Skills for production full-stack development: FastAPI backend, Next.js frontend, and Docker.",
+  "name": "ai-fsd",
+  "version": "1.2.0",
+  "description": "AI-FSD: skills for production full-stack development: FastAPI backend, Next.js frontend, UX design, and Docker.",
   "author": {
     "name": "jayeeed",
     "url": "https://github.com/jayeeed"

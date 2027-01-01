@@ -1,0 +1,13 @@
+Layer,Recommended Technology,Role & Purpose
+Runtime,"Python 3.14 (`python:3.14-alpine`, patched)",Base execution runtime with optimized memory management
+Web Framework,FastAPI + Uvicorn,ASGI framework supporting high-concurrency async endpoints
+Validation & Settings,Pydantic V2 + `pydantic-settings`,Strict request/response modeling and environment configuration
+ORM & Database,SQLAlchemy 2.x (Async) + `asyncpg`,"Declarative `Mapped[T]` models, non-blocking connection pool"
+Migrations,Alembic,"Version-controlled, programmatic database schema migrations"
+Task Queue & Cache,Celery + Valkey (Redis protocol),Asynchronous background execution and distributed caching
+Security & Auth,PyJWT + Argon2id (`argon2-cffi`),Signed JWT tokens and memory-hard password hashing
+HTTP Client,"HTTPX2 (`httpx2`, async)",Non-blocking external API requests with connection pooling. The old `httpx` package is deprecated by Starlette and Authlib
+Observability,Prometheus + OpenTelemetry,Time-series metrics collection and distributed tracing
+Documentation,OpenAPI / Swagger / Scalar,Automated API schema generation mounted at `/docs`
+Code Quality,Ruff + mypy (strict) + `pip-audit`,"Linting, security rules, type checks, and CVE checks"
+Testing,Pytest + `pytest-asyncio` + `httpx2.ASGITransport`,"Async unit, integration, and security regression testing"

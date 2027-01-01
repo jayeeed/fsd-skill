@@ -32,6 +32,25 @@ test("every skill has a valid name and description", () => {
   }
 });
 
+test("the index names every reference file, and every named file exists", () => {
+  for (const name of names) {
+    const skill = path.join(root, "skills", name);
+    const index = fs.readFileSync(path.join(skill, "SKILL.md"), "utf8");
+    for (const file of fs.readdirSync(path.join(skill, "references"))) assert.ok(index.includes(`references/${file}`), `${name}: ${file}`);
+    for (const [file] of index.matchAll(/\b(?:references|scripts|data)\/[\w-]+\.\w+/g)) assert.ok(fs.existsSync(path.join(skill, file)), `${name}: ${file}`);
+  }
+});
+
+test("the search tool is the same in three skills and finds a section", (t) => {
+  const tool = (name) => path.join(root, "skills", `${name}-engineering`, "scripts/search.py");
+  const text = fs.readFileSync(tool("backend"), "utf8");
+  assert.equal(fs.readFileSync(tool("frontend"), "utf8"), text);
+  assert.equal(fs.readFileSync(tool("docker"), "utf8"), text);
+  const result = spawnSync("python3", ["-B", tool("docker"), "healthcheck"], { encoding: "utf8" });
+  if (result.error) return t.skip("Python 3 is not installed");
+  assert.match(result.stdout, /references\/standards\.md:\d+-\d+ {2}Standard 4/);
+});
+
 test("the version is the same in both manifests", () => {
   const version = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8")).version;
   assert.equal(version("package.json"), version(".claude-plugin/plugin.json"));
